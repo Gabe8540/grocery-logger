@@ -32,6 +32,7 @@ function sheet_(name, head) {
 const listSh  = () => sheet_('List', LIST_HEAD);
 const tripsSh = () => sheet_('Trips', TRIPS_HEAD);
 const catsSh  = () => sheet_('Categories', CATS_HEAD);
+// Imported = log of inbox entries already added, so nothing gets added twice (kept hidden)
 const seenSh  = () => sheet_('Imported', ['entryId','addedAt']);
 
 function rows_(sh) {
@@ -197,6 +198,16 @@ function setup() {
   migrate_();
   importDrive_(true);
   refreshCats_();
+  tidy_();
+}
+
+// Hides the Imported tab (it's only bookkeeping, not a list of receipts) and removes an empty "Sheet1"
+function tidy_() {
+  const ss = SpreadsheetApp.getActiveSpreadsheet();
+  ss.setActiveSheet(tripsSh());
+  seenSh().hideSheet();
+  const blank = ss.getSheetByName('Sheet1');
+  if (blank && blank.getLastRow() === 0) ss.deleteSheet(blank);
 }
 
 function doGet() {
