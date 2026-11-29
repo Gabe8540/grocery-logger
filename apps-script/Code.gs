@@ -15,8 +15,9 @@ const DEFAULT_CATS = ['Produce','Meat & Seafood','Dairy & Eggs','Bakery','Pantry
 const LIST_HEAD  = ['id','name','qty','type','units','cat','done','addedAt'];
 // Each receipt is a header row (row = 'receipt') with its items grouped underneath (row = 'item')
 const TRIPS_HEAD = ['receiptId','date','item','qty','type','units','category','row'];
-// items = how many different items; total units = qty × units (a 24-pack counts as 24); trips = receipts it showed up on
-const CATS_HEAD  = ['name','items bought','items','total units','trips'];
+// Categories tab: a bold row per category, with each item bought in it listed underneath and the units you have
+// (qty × units, so a 24-pack counts as 24; weighed items show in lb)
+const CATS_HEAD  = ['category','item','units'];
 
 function sheet_(name, head) {
   const ss = SpreadsheetApp.getActiveSpreadsheet();
@@ -53,7 +54,7 @@ function readState_() {
     const t = tripMap[id] || (tripMap[id] = { id, date: new Date(r.date).getTime(), items: [] });
     t.items.push({ name: String(r.item), qty: String(r.qty), type: String(r.type || ''), units: String(r.units || ''), cat: String(r.category) });
   });
-  const cats = rows_(catsSh()).map(r => String(r.name)).filter(Boolean);
+  const cats = rows_(catsSh()).map(r => String(r.category || r.name || '').trim()).filter(Boolean);
   return { items, trips: Object.values(tripMap), cats };
 }
 
@@ -88,27 +89,34 @@ function writeReceipt_(id, date, items) {
 // Rebuilds the Categories tab: every category with the items bought in it
 function refreshCats_() {
   const C = catsSh();
-  const head = C.getRange(1, 1, 1, CATS_HEAD.length).getValues()[0];
-  if (head.join() !== CATS_HEAD.join()) {
-    if (C.getLastColumn() > CATS_HEAD.length) C.getRange(1, CATS_HEAD.length + 1, C.getMaxRows(), C.getLastColumn() - CATS_HEAD.length).clearContent();
-    C.getRange(1, 1, 1, CATS_HEAD.length).setValues([CATS_HEAD]).setFontWeight('bold');
-  }
+  // Category names come from the category rows (older layouts used a "name" column)
+  const names = rows_(C).map(r => String(r.category || r.name || '').trim()).filter(Boolean);
   const byCat = {};
   rows_(tripsSh()).filter(r => r.row === 'item').forEach(r => {
-    const c = String(r.category || 'Other'), n = String(r.item);
-    const units = (parseFloat(r.qty) || 1) * (parseFloat(r.units) || 1);
-    const e = byCat[c] || (byCat[c] = { names: {}, units: 0, trips: {} });
-    e.names[n] = (e.names[n] || 0) + units; e.units += units; e.trips[String(r.receiptId)] = true;
+    const c = String(r.category || 'Other'), n = String(r.item), lb = String(r.type).toLowerCase() === 'lb';
+    const amount = (parseFloat(r.qty) || 1) * (parseFloat(r.units) || 1);
+    const items = byCat[c] || (byCat[c] = {});
+    const e = items[n] || (items[n] = { amount: 0, lb });
+    e.amount += amount;
   });
-  const names = rows_(C).map(r => String(r.name)).filter(Boolean);
   Object.keys(byCat).forEach(c => { if (!names.includes(c)) names.push(c); });
-  if (C.getLastRow() > 1) C.getRange(2, 1, C.getLastRow() - 1, CATS_HEAD.length).clearContent();
-  if (names.length) C.getRange(2, 1, names.length, CATS_HEAD.length).setValues(names.map(n => {
-    const e = byCat[n];
-    if (!e) return [n, '', 0, 0, 0];
-    const list = Object.keys(e.names).map(k => e.names[k] > 1 ? `${k} ×${e.names[k]}` : k).join(', ');
-    return [n, list, Object.keys(e.names).length, e.units, Object.keys(e.trips).length];
-  }));
+  const fmt = e => { const v = Math.round(e.amount * 100) / 100; return e.lb ? v + ' lb' : v; };
+  const rows = [CATS_HEAD], heads = [];
+  // categories you've bought from first, empty ones at the bottom
+  names.sort((x, y) => (byCat[x] ? 0 : 1) - (byCat[y] ? 0 : 1));
+  names.forEach(c => {
+    const items = byCat[c] || {}, list = Object.keys(items).sort((x, y) => x.localeCompare(y));
+    heads.push(rows.length + 1);
+    rows.push([c, list.length + ' item' + (list.length === 1 ? '' : 's'), '']);
+    list.forEach(n => rows.push(['', n, fmt(items[n])]));
+  });
+  C.clear();
+  C.getRange(1, 1, rows.length, CATS_HEAD.length).setValues(rows);
+  C.getRange(1, 1, 1, CATS_HEAD.length).setFontWeight('bold').setBackground('#1f6f4a').setFontColor('#ffffff');
+  heads.forEach(r => C.getRange(r, 1, 1, CATS_HEAD.length).setFontWeight('bold').setBackground('#e3f0e8'));
+  C.getRange(2, 3, Math.max(rows.length - 1, 1), 1).setHorizontalAlignment('right');
+  C.setFrozenRows(1);
+  C.setColumnWidth(1, 140); C.setColumnWidth(2, 300); C.setColumnWidth(3, 80);
 }
 
 const listRow_ = (id, i) => [id, safe_(i.name), safe_(i.qty || ''), safe_(i.type || ''), safe_(i.units || ''), safe_(i.cat || 'Other'), false, new Date()];
@@ -302,12 +310,14 @@ function doPost(e) {
       }
       case 'addCat': {
         const C = catsSh();
-        if (!rows_(C).some(r => String(r.name) === op.name)) C.appendRow([safe_(op.name), '', 0]);
+        if (!rows_(C).some(r => String(r.category || r.name) === op.name)) C.appendRow([safe_(op.name), '0 items', '']);
+        refreshCats_();
         break;
       }
       case 'removeCat': {
         const C = catsSh();
-        deleteRows_(C, rows_(C).filter(r => String(r.name) === op.name).map(r => r._row));
+        deleteRows_(C, rows_(C).filter(r => String(r.category || r.name) === op.name).map(r => r._row));
+        refreshCats_();
         break;
       }
       case 'inbox': applyEntries_(op.entries);
