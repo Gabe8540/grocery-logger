@@ -1,0 +1,390 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#1f6f4a">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<title>Grocery Logger</title>
+<style>
+  :root{
+    --bg:#f6f5f1; --card:#fff; --ink:#1d1d1b; --muted:#7a7870; --line:#e6e3da;
+    --accent:#1f6f4a; --accent-soft:#e3f0e8; --danger:#b4412f;
+  }
+  @media (prefers-color-scheme: dark){
+    :root{ --bg:#141513; --card:#1e1f1c; --ink:#ecebe6; --muted:#9b998f; --line:#2e2f2a; --accent:#4cb37f; --accent-soft:#1f3328; --danger:#e07a66; }
+  }
+  *{box-sizing:border-box}
+  body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.4 -apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif;padding:env(safe-area-inset-top) 0 calc(80px + env(safe-area-inset-bottom))}
+  header{padding:18px 16px 8px;display:flex;justify-content:space-between;align-items:baseline}
+  h1{font-size:24px;margin:0;letter-spacing:-.02em}
+  .sub{color:var(--muted);font-size:14px}
+  main{padding:0 12px;max-width:560px;margin:0 auto}
+  .card{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:12px;margin-bottom:12px}
+  form.add{display:grid;grid-template-columns:1fr 64px;gap:8px}
+  form.add .row2{grid-column:1/-1;display:grid;grid-template-columns:1fr 90px auto;gap:8px}
+  input,select,button{font:inherit;color:inherit}
+  input,select{width:100%;padding:10px 12px;border:1px solid var(--line);border-radius:10px;background:var(--bg)}
+  input:focus,select:focus{outline:2px solid var(--accent);outline-offset:-1px}
+  button{border:0;border-radius:10px;padding:10px 14px;background:var(--accent);color:#fff;font-weight:600;cursor:pointer}
+  button.ghost{background:transparent;color:var(--accent);border:1px solid var(--line)}
+  button.danger{background:transparent;color:var(--danger);border:1px solid var(--line)}
+  .chips{display:flex;gap:6px;flex-wrap:wrap;margin-top:10px}
+  .chip{background:var(--accent-soft);color:var(--accent);border-radius:999px;padding:6px 12px;font-size:14px;font-weight:500;border:0}
+  h2{font-size:13px;text-transform:uppercase;letter-spacing:.06em;color:var(--muted);margin:14px 4px 6px}
+  ul{list-style:none;margin:0;padding:0}
+  li.item{display:flex;align-items:center;gap:10px;padding:10px 4px;border-bottom:1px solid var(--line)}
+  li.item:last-child{border-bottom:0}
+  li.item input[type=checkbox]{width:22px;height:22px;accent-color:var(--accent);flex:none}
+  li.item .name{flex:1;min-width:0}
+  li.item .meta{color:var(--muted);font-size:13px}
+  li.item.done .name{text-decoration:line-through;color:var(--muted)}
+  .x{background:none;color:var(--muted);padding:4px 8px;font-size:18px}
+  .empty{color:var(--muted);text-align:center;padding:24px 8px}
+  .totals{display:flex;justify-content:space-between;font-size:14px;color:var(--muted);padding:4px}
+  .actions{display:flex;gap:8px;flex-wrap:wrap}
+  .actions button{flex:1}
+  nav{position:fixed;bottom:0;left:0;right:0;background:var(--card);border-top:1px solid var(--line);display:flex;padding:6px 6px calc(6px + env(safe-area-inset-bottom))}
+  nav button{flex:1;background:none;color:var(--muted);font-weight:600;font-size:14px}
+  nav button.on{color:var(--accent)}
+  .trip{padding:10px 4px;border-bottom:1px solid var(--line)}
+  .trip:last-child{border-bottom:0}
+  .trip summary{display:flex;justify-content:space-between;cursor:pointer;list-style:none}
+  .trip summary::-webkit-details-marker{display:none}
+  .trip .items{color:var(--muted);font-size:14px;margin-top:6px}
+  .stat{display:flex;justify-content:space-between;padding:6px 4px}
+  .hidden{display:none}
+  .toast{position:fixed;left:50%;bottom:90px;transform:translateX(-50%);background:var(--ink);color:var(--bg);padding:8px 14px;border-radius:999px;font-size:14px;opacity:0;transition:opacity .2s;pointer-events:none}
+  .toast.show{opacity:1}
+  small.note{color:var(--muted);display:block;margin-top:8px;font-size:13px}
+</style>
+</head>
+<body>
+<header>
+  <div><h1>Grocery Logger</h1><span class="sub" id="sync"></span></div>
+  <span class="sub" id="countLabel"></span>
+</header>
+
+<main>
+  <!-- LIST VIEW -->
+  <section id="view-list">
+    <div class="card">
+      <form class="add" id="addForm" autocomplete="off">
+        <input id="name" placeholder="Add an item…" list="pastItems" required>
+        <input id="qty" placeholder="Qty" inputmode="decimal">
+        <div class="row2">
+          <select id="cat"></select>
+          <input id="price" placeholder="$ each" inputmode="decimal">
+          <button type="submit">Add</button>
+        </div>
+      </form>
+      <datalist id="pastItems"></datalist>
+      <div class="chips" id="quick"></div>
+    </div>
+
+    <div class="card">
+      <div id="list"></div>
+      <div class="totals" id="totals"></div>
+    </div>
+
+    <div class="actions">
+      <button id="logTrip">Log trip</button>
+      <button class="ghost" id="shareList">Share list</button>
+      <button class="danger" id="clearDone">Clear checked</button>
+    </div>
+    <small class="note">"Log trip" saves the checked items (with date and total) to History, then clears them.</small>
+  </section>
+
+  <!-- HISTORY VIEW -->
+  <section id="view-history" class="hidden">
+    <div class="card" id="stats"></div>
+    <div class="card" id="history"></div>
+  </section>
+
+  <!-- SETTINGS VIEW -->
+  <section id="view-settings" class="hidden">
+    <div class="card">
+      <h2 style="margin-top:0">Backup</h2>
+      <div class="actions">
+        <button class="ghost" id="exportBtn">Export backup</button>
+        <button class="ghost" id="importBtn">Import backup</button>
+      </div>
+      <input type="file" id="importFile" accept=".json,application/json" class="hidden">
+      <small class="note" id="backupNote">Everything is saved only in this browser on this device. Export a backup now and then so you don't lose your history if the browser data gets cleared.</small>
+    </div>
+    <div class="card">
+      <h2 style="margin-top:0">Categories</h2>
+      <form id="catForm" style="display:flex;gap:8px">
+        <input id="newCat" placeholder="New category">
+        <button type="submit">Add</button>
+      </form>
+      <ul id="catList" style="margin-top:8px"></ul>
+    </div>
+    <div class="card">
+      <button class="danger" style="width:100%" id="wipe">Erase all data</button>
+    </div>
+  </section>
+</main>
+
+<nav>
+  <button data-view="list" class="on">List</button>
+  <button data-view="history">History</button>
+  <button data-view="settings">Settings</button>
+</nav>
+<div class="toast" id="toast"></div>
+
+<script src="config.js"></script>
+<script>
+const KEY = 'grocery-logger-v1';
+const CACHE_KEY = 'grocery-logger-sheet-cache';
+const DEFAULT_CATS = ['Produce','Meat & Seafood','Dairy & Eggs','Bakery','Pantry','Frozen','Snacks','Drinks','Household','Other'];
+const REMOTE = (window.SHEET_URL || '').trim();
+let state = { items: [], trips: [], cats: DEFAULT_CATS.slice() };
+let pending = 0;
+
+const $ = id => document.getElementById(id);
+const money = n => '$' + (Math.round(n*100)/100).toFixed(2);
+const esc = s => String(s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const uid = () => Date.now().toString(36) + Math.random().toString(36).slice(2,6);
+const lineTotal = i => (parseFloat(i.price)||0) * (parseFloat(i.qty)||1);
+function toast(msg){ const t=$('toast'); t.textContent=msg; t.classList.add('show'); clearTimeout(t._h); t._h=setTimeout(()=>t.classList.remove('show'),1800); }
+function setStatus(txt, bad){ const s=$('sync'); s.textContent=txt; s.style.color = bad ? 'var(--danger)' : 'var(--muted)'; }
+
+/* ---------- Storage ---------- */
+function loadLocal(){
+  try{ const s = JSON.parse(localStorage.getItem(REMOTE ? CACHE_KEY : KEY)); if(s && s.items) state = Object.assign(state, s); }catch(e){}
+}
+function saveLocal(){
+  try{ localStorage.setItem(REMOTE ? CACHE_KEY : KEY, JSON.stringify(state)); }catch(e){}
+}
+
+/* Apply an action to the in-memory state (used optimistically in shared mode, and as the real thing in local mode) */
+function apply(op){
+  const s = state;
+  switch(op.action){
+    case 'add': op.items.forEach(i=>{ if(!s.items.some(x=>!x.done && x.name.toLowerCase()===i.name.toLowerCase())) s.items.push({...i, done:false}); }); break;
+    case 'toggle': { const i=s.items.find(x=>x.id===op.id); if(i) i.done=op.done; break; }
+    case 'remove': s.items = s.items.filter(x=>x.id!==op.id); break;
+    case 'clearDone': s.items = s.items.filter(x=>!x.done); break;
+    case 'logTrip': {
+      const done = s.items.filter(x=>x.done);
+      if(done.length) s.trips.push({ id:uid(), date:Date.now(), items:done.map(({id,done,...r})=>r), total:done.reduce((a,i)=>a+lineTotal(i),0) });
+      s.items = s.items.filter(x=>!x.done); break;
+    }
+    case 'deleteTrip': s.trips = s.trips.filter(x=>x.id!==op.id); break;
+    case 'addCat': if(!s.cats.includes(op.name)) s.cats.splice(Math.max(s.cats.length-1,0),0,op.name); break;
+    case 'removeCat': s.cats = s.cats.filter(c=>c!==op.name); break;
+  }
+}
+
+async function send(op){
+  apply(op); saveLocal(); renderAll();
+  if(!REMOTE) return;
+  pending++; setStatus('Saving…');
+  try{
+    const r = await fetch(REMOTE, { method:'POST', headers:{'Content-Type':'text/plain;charset=utf-8'}, body: JSON.stringify(op) });
+    const j = await r.json();
+    if(!j.ok) throw new Error(j.error);
+    pending--;
+    if(!pending){ state = j.state; saveLocal(); renderAll(); }
+    setStatus('Synced ✓');
+  }catch(e){
+    pending--; setStatus('Not synced – check connection', true); toast('Could not reach the shared list');
+  }
+}
+
+async function pull(){
+  if(!REMOTE || pending || document.hidden) return;
+  try{
+    const r = await fetch(REMOTE); const j = await r.json();
+    if(j.ok && !pending){ state = j.state; saveLocal(); renderAll(); setStatus('Synced ✓'); }
+  }catch(e){ setStatus('Offline – showing last saved list', true); }
+}
+
+/* ---------- Rendering ---------- */
+function pastInfo(){
+  const map = {};
+  state.trips.forEach(tr => tr.items.forEach(i => {
+    const k = i.name.toLowerCase();
+    map[k] = map[k] || { name:i.name, count:0, cat:i.cat, price:i.price };
+    map[k].count++; map[k].cat = i.cat; if(i.price) map[k].price = i.price;
+  }));
+  return map;
+}
+
+function renderCats(){
+  const cur = $('cat').value;
+  $('cat').innerHTML = state.cats.map(c=>`<option>${esc(c)}</option>`).join('');
+  if(state.cats.includes(cur)) $('cat').value = cur;
+  $('catList').innerHTML = state.cats.map(c=>`<li class="item"><span class="name">${esc(c)}</span><button class="x" data-delcat="${esc(c)}" aria-label="Remove">×</button></li>`).join('');
+}
+
+function renderList(){
+  const open = state.items.filter(i=>!i.done).length;
+  $('countLabel').textContent = state.items.length ? `${open} left · ${state.items.length} total` : '';
+  if(!state.items.length){
+    $('list').innerHTML = '<div class="empty">Your list is empty. Add something above.</div>';
+    $('totals').innerHTML = ''; return;
+  }
+  const groups = {};
+  state.items.forEach(i => (groups[i.cat] = groups[i.cat] || []).push(i));
+  const order = state.cats.filter(c=>groups[c]).concat(Object.keys(groups).filter(c=>!state.cats.includes(c)));
+  $('list').innerHTML = order.map(c => {
+    const items = groups[c].slice().sort((a,b)=>a.done-b.done);
+    return `<h2>${esc(c)}</h2><ul>` + items.map(i => {
+      const meta = [i.qty && `× ${esc(i.qty)}`, i.price && money(lineTotal(i))].filter(Boolean).join(' · ');
+      return `<li class="item ${i.done?'done':''}">
+        <input type="checkbox" data-toggle="${esc(i.id)}" ${i.done?'checked':''} aria-label="Got ${esc(i.name)}">
+        <div class="name">${esc(i.name)}${meta?`<div class="meta">${meta}</div>`:''}</div>
+        <button class="x" data-del="${esc(i.id)}" aria-label="Remove">×</button></li>`;
+    }).join('') + '</ul>';
+  }).join('');
+  const est = state.items.reduce((s,i)=>s+lineTotal(i),0);
+  const cart = state.items.filter(i=>i.done).reduce((s,i)=>s+lineTotal(i),0);
+  $('totals').innerHTML = est ? `<span>In cart: ${money(cart)}</span><span>Estimated: ${money(est)}</span>` : '';
+}
+
+function renderQuick(){
+  const info = pastInfo();
+  const onList = new Set(state.items.map(i=>i.name.toLowerCase()));
+  const top = Object.values(info).sort((a,b)=>b.count-a.count).filter(x=>!onList.has(x.name.toLowerCase())).slice(0,8);
+  $('quick').innerHTML = top.map(x=>`<button class="chip" data-quick="${esc(x.name)}">+ ${esc(x.name)}</button>`).join('');
+  $('pastItems').innerHTML = Object.values(info).map(x=>`<option value="${esc(x.name)}">`).join('');
+}
+
+function renderHistory(){
+  const trips = state.trips.slice().sort((a,b)=>b.date-a.date);
+  if(!trips.length){
+    $('history').innerHTML = '<div class="empty">No trips logged yet. Check items off your list, then tap "Log trip".</div>';
+    $('stats').innerHTML = '<div class="empty" style="padding:8px">Stats show up after your first trip.</div>';
+    return;
+  }
+  $('history').innerHTML = '<h2 style="margin-top:0">Trips</h2>' + trips.map(t=>{
+    const d = new Date(t.date);
+    return `<details class="trip"><summary><span>${d.toLocaleDateString(undefined,{weekday:'short',month:'short',day:'numeric',year:'numeric'})}</span><span>${t.total?money(t.total):''} · ${t.items.length} items</span></summary>
+      <div class="items">${t.items.map(i=>esc(i.name)+(i.qty?` ×${esc(i.qty)}`:'')+(i.price?` (${money(lineTotal(i))})`:'')).join(', ')}</div>
+      <div class="actions" style="margin-top:8px"><button class="ghost" data-readd="${esc(t.id)}">Add these to list</button><button class="danger" data-deltrip="${esc(t.id)}">Delete</button></div></details>`;
+  }).join('');
+
+  const now = new Date();
+  const monthTotal = trips.filter(t=>{const d=new Date(t.date);return d.getMonth()===now.getMonth()&&d.getFullYear()===now.getFullYear();}).reduce((s,t)=>s+(t.total||0),0);
+  const all = trips.reduce((s,t)=>s+(t.total||0),0);
+  const priced = trips.filter(t=>t.total);
+  const avg = priced.length ? all/priced.length : 0;
+  const top = Object.values(pastInfo()).sort((a,b)=>b.count-a.count).slice(0,3).map(x=>esc(x.name)).join(', ');
+  $('stats').innerHTML = `<h2 style="margin-top:0">Stats</h2>
+    <div class="stat"><span>This month</span><b>${money(monthTotal)}</b></div>
+    <div class="stat"><span>Avg per trip</span><b>${money(avg)}</b></div>
+    <div class="stat"><span>Trips logged</span><b>${trips.length}</b></div>
+    <div class="stat"><span>Most bought</span><b style="text-align:right">${top||'—'}</b></div>`;
+}
+
+function renderAll(){ renderCats(); renderList(); renderQuick(); renderHistory(); }
+
+function addItems(list){
+  const fresh = list.filter(i=>i.name.trim()).map(i=>({ id:uid(), name:i.name.trim(), qty:i.qty||'', cat:i.cat||'Other', price:i.price||'' }));
+  const dupes = fresh.filter(i=>state.items.some(x=>!x.done && x.name.toLowerCase()===i.name.toLowerCase()));
+  if(fresh.length===1 && dupes.length){ toast(`${fresh[0].name} is already on the list`); return; }
+  send({ action:'add', items:fresh });
+}
+
+/* ---------- Events ---------- */
+$('addForm').addEventListener('submit', e=>{
+  e.preventDefault();
+  addItems([{ name:$('name').value, qty:$('qty').value.trim(), cat:$('cat').value, price:$('price').value.replace(/[^0-9.]/g,'') }]);
+  $('name').value=''; $('qty').value=''; $('price').value=''; $('name').focus();
+});
+$('name').addEventListener('change', ()=>{
+  const p = pastInfo()[$('name').value.trim().toLowerCase()];
+  if(p){ if(state.cats.includes(p.cat)) $('cat').value=p.cat; if(p.price && !$('price').value) $('price').value=p.price; }
+});
+
+document.addEventListener('click', e=>{
+  const t = e.target, d = t.dataset;
+  if(d.del) send({ action:'remove', id:d.del });
+  if(d.quick){ const p = pastInfo()[d.quick.toLowerCase()]; addItems([{ name:p.name, cat:p.cat, price:p.price }]); }
+  if(d.deltrip && confirmInline(t)) send({ action:'deleteTrip', id:d.deltrip });
+  if(d.readd){ const tr = state.trips.find(x=>x.id===d.readd); addItems(tr.items); toast('Added to list'); }
+  if(d.delcat) send({ action:'removeCat', name:d.delcat });
+  if(d.view){
+    document.querySelectorAll('nav button').forEach(b=>b.classList.toggle('on', b===t));
+    ['list','history','settings'].forEach(v=>$('view-'+v).classList.toggle('hidden', v!==d.view));
+    window.scrollTo(0,0);
+  }
+});
+document.addEventListener('change', e=>{
+  const id = e.target.dataset.toggle;
+  if(id) send({ action:'toggle', id, done:e.target.checked });
+});
+
+function confirmInline(btn){
+  if(btn.dataset.armed) return true;
+  const old = btn.textContent; btn.dataset.armed='1'; btn.textContent='Tap again to confirm';
+  setTimeout(()=>{ delete btn.dataset.armed; btn.textContent=old; },2500);
+  return false;
+}
+
+$('logTrip').addEventListener('click', ()=>{
+  const n = state.items.filter(i=>i.done).length;
+  if(!n){ toast('Check off what you bought first'); return; }
+  send({ action:'logTrip' }); toast(`Trip logged · ${n} items`);
+});
+$('clearDone').addEventListener('click', e=>{
+  if(!state.items.some(i=>i.done)){ toast('Nothing checked'); return; }
+  if(!confirmInline(e.target)) return;
+  send({ action:'clearDone' });
+});
+$('shareList').addEventListener('click', async ()=>{
+  const open = state.items.filter(i=>!i.done);
+  const text = REMOTE
+    ? 'Our shared grocery list – add or check things off here:\n' + location.href.split('?')[0]
+    : 'Grocery list:\n' + open.map(i=>'• '+i.name+(i.qty?` ×${i.qty}`:'')).join('\n');
+  if(!REMOTE && !open.length){ toast('Nothing left to buy'); return; }
+  try{
+    if(navigator.share) await navigator.share({ text });
+    else { await navigator.clipboard.writeText(text); toast('Copied to clipboard'); }
+  }catch(err){}
+});
+
+$('catForm').addEventListener('submit', e=>{
+  e.preventDefault(); const v=$('newCat').value.trim();
+  if(v) send({ action:'addCat', name:v });
+  $('newCat').value='';
+});
+$('exportBtn').addEventListener('click', ()=>{
+  const blob = new Blob([JSON.stringify(state,null,2)],{type:'application/json'});
+  const a = document.createElement('a'); a.href = URL.createObjectURL(blob);
+  a.download = 'grocery-backup-' + new Date().toISOString().slice(0,10) + '.json'; a.click();
+  setTimeout(()=>URL.revokeObjectURL(a.href),1000);
+});
+
+/* Local-only extras (shared mode keeps everything in the Google Sheet) */
+if(REMOTE){
+  $('importBtn').classList.add('hidden'); $('wipe').closest('.card').classList.add('hidden');
+  $('backupNote').textContent = 'This list is shared through your Google Sheet. Open the Sheet anytime to see or edit the List and Trips tabs.';
+  $('shareList').textContent = 'Share link';
+} else {
+  $('importBtn').addEventListener('click', ()=>$('importFile').click());
+  $('importFile').addEventListener('change', e=>{
+    const f = e.target.files[0]; if(!f) return;
+    const r = new FileReader();
+    r.onload = ()=>{ try{ const s=JSON.parse(r.result); if(!s.items||!s.trips) throw 0; state=s; saveLocal(); renderAll(); toast('Backup restored'); }catch(err){ toast('That file is not a valid backup'); } };
+    r.readAsText(f); e.target.value='';
+  });
+  $('wipe').addEventListener('click', e=>{
+    if(!confirmInline(e.target)) return;
+    state = { items:[], trips:[], cats:DEFAULT_CATS.slice() }; saveLocal(); renderAll(); toast('All data erased');
+  });
+}
+
+loadLocal(); renderAll();
+if(REMOTE){
+  setStatus('Connecting…'); pull();
+  setInterval(pull, 5000);
+  document.addEventListener('visibilitychange', pull);
+} else {
+  setStatus('Saved on this device');
+}
+</script>
+</body>
+</html>
