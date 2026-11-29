@@ -22,7 +22,7 @@
   main{padding:0 12px;max-width:560px;margin:0 auto}
   .card{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:12px;margin-bottom:12px}
   form.add{display:grid;grid-template-columns:1fr 64px;gap:8px}
-  form.add .row2{grid-column:1/-1;display:grid;grid-template-columns:1fr 90px auto;gap:8px}
+  form.add .row2{grid-column:1/-1;display:grid;grid-template-columns:1fr auto;gap:8px}
   input,select,button{font:inherit;color:inherit}
   input,select{width:100%;padding:10px 12px;border:1px solid var(--line);border-radius:10px;background:var(--bg)}
   input:focus,select:focus{outline:2px solid var(--accent);outline-offset:-1px}
@@ -41,8 +41,7 @@
   li.item.done .name{text-decoration:line-through;color:var(--muted)}
   .x{background:none;color:var(--muted);padding:4px 8px;font-size:18px}
   .empty{color:var(--muted);text-align:center;padding:24px 8px}
-  .totals{display:flex;justify-content:space-between;font-size:14px;color:var(--muted);padding:4px}
-  .actions{display:flex;gap:8px;flex-wrap:wrap}
+    .actions{display:flex;gap:8px;flex-wrap:wrap}
   .actions button{flex:1}
   nav{position:fixed;bottom:0;left:0;right:0;background:var(--card);border-top:1px solid var(--line);display:flex;padding:6px 6px calc(6px + env(safe-area-inset-bottom))}
   nav button{flex:1;background:none;color:var(--muted);font-weight:600;font-size:14px}
@@ -51,7 +50,11 @@
   .trip:last-child{border-bottom:0}
   .trip summary{display:flex;justify-content:space-between;cursor:pointer;list-style:none}
   .trip summary::-webkit-details-marker{display:none}
-  .trip .items{color:var(--muted);font-size:14px;margin-top:6px}
+  .trip summary .chev{color:var(--muted)}
+  .trip[open] summary .chev{color:var(--accent)}
+  ul.receipt{margin:8px 0 0;padding:0}
+  ul.receipt li{display:flex;justify-content:space-between;padding:6px 2px;border-bottom:1px dashed var(--line);font-size:15px}
+  ul.receipt li span:last-child{color:var(--muted)}
   .stat{display:flex;justify-content:space-between;padding:6px 4px}
   .hidden{display:none}
   .toast{position:fixed;left:50%;bottom:90px;transform:translateX(-50%);background:var(--ink);color:var(--bg);padding:8px 14px;border-radius:999px;font-size:14px;opacity:0;transition:opacity .2s;pointer-events:none}
@@ -74,7 +77,6 @@
         <input id="qty" placeholder="Qty" inputmode="decimal">
         <div class="row2">
           <select id="cat"></select>
-          <input id="price" placeholder="$ each" inputmode="decimal">
           <button type="submit">Add</button>
         </div>
       </form>
@@ -84,7 +86,6 @@
 
     <div class="card">
       <div id="list"></div>
-      <div class="totals" id="totals"></div>
     </div>
 
     <div class="actions">
@@ -92,7 +93,7 @@
       <button class="ghost" id="shareList">Share list</button>
       <button class="danger" id="clearDone">Clear checked</button>
     </div>
-    <small class="note">"Log trip" saves the checked items (with date and total) to History, then clears them.</small>
+    <small class="note">"Log trip" saves the checked items to History as one receipt, then clears them.</small>
   </section>
 
   <!-- HISTORY VIEW -->
@@ -143,10 +144,9 @@ let state = { items: [], trips: [], cats: DEFAULT_CATS.slice() };
 let pending = 0;
 
 const $ = id => document.getElementById(id);
-const money = n => '$' + (Math.round(n*100)/100).toFixed(2);
 const esc = s => String(s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const uid = () => Date.now().toString(36) + Math.random().toString(36).slice(2,6);
-const lineTotal = i => (parseFloat(i.price)||0) * (parseFloat(i.qty)||1);
+const fmtDate = t => new Date(t).toLocaleDateString(undefined,{weekday:'short',month:'short',day:'numeric',year:'numeric'});
 function toast(msg){ const t=$('toast'); t.textContent=msg; t.classList.add('show'); clearTimeout(t._h); t._h=setTimeout(()=>t.classList.remove('show'),1800); }
 function setStatus(txt, bad){ const s=$('sync'); s.textContent=txt; s.style.color = bad ? 'var(--danger)' : 'var(--muted)'; }
 
@@ -168,7 +168,7 @@ function apply(op){
     case 'clearDone': s.items = s.items.filter(x=>!x.done); break;
     case 'logTrip': {
       const done = s.items.filter(x=>x.done);
-      if(done.length) s.trips.push({ id:uid(), date:Date.now(), items:done.map(({id,done,...r})=>r), total:done.reduce((a,i)=>a+lineTotal(i),0) });
+      if(done.length) s.trips.push({ id:uid(), date:Date.now(), items:done.map(i=>({ name:i.name, qty:i.qty, cat:i.cat })) });
       s.items = s.items.filter(x=>!x.done); break;
     }
     case 'deleteTrip': s.trips = s.trips.filter(x=>x.id!==op.id); break;
@@ -176,9 +176,9 @@ function apply(op){
     case 'removeCat': s.cats = s.cats.filter(c=>c!==op.name); break;
     case 'inbox': op.entries.forEach(en=>{
       if(en.type==='trip'){
-        if(!s.trips.some(t=>t.id===en.id)) s.trips.push({ id:en.id, date:en.date||Date.now(), items:en.items, total:en.items.reduce((a,i)=>a+lineTotal(i),0) });
+        if(!s.trips.some(t=>t.id===en.id)) s.trips.push({ id:en.id, date:en.date||Date.now(), items:en.items.map(i=>({ name:i.name, qty:i.qty||'', cat:i.cat||'Other' })) });
       } else {
-        en.items.forEach((i,ix)=>{ if(!s.items.some(x=>!x.done && x.name.toLowerCase()===i.name.toLowerCase())) s.items.push({ id:en.id+'-'+ix, name:i.name, qty:i.qty||'', cat:i.cat||'Other', price:i.price||'', done:false }); });
+        en.items.forEach((i,ix)=>{ if(!s.items.some(x=>!x.done && x.name.toLowerCase()===i.name.toLowerCase())) s.items.push({ id:en.id+'-'+ix, name:i.name, qty:i.qty||'', cat:i.cat||'Other', done:false }); });
       }
     }); break;
   }
@@ -213,8 +213,8 @@ function pastInfo(){
   const map = {};
   state.trips.forEach(tr => tr.items.forEach(i => {
     const k = i.name.toLowerCase();
-    map[k] = map[k] || { name:i.name, count:0, cat:i.cat, price:i.price };
-    map[k].count++; map[k].cat = i.cat; if(i.price) map[k].price = i.price;
+    map[k] = map[k] || { name:i.name, count:0, cat:i.cat };
+    map[k].count++; map[k].cat = i.cat;
   }));
   return map;
 }
@@ -231,7 +231,7 @@ function renderList(){
   $('countLabel').textContent = state.items.length ? `${open} left · ${state.items.length} total` : '';
   if(!state.items.length){
     $('list').innerHTML = '<div class="empty">Your list is empty. Add something above.</div>';
-    $('totals').innerHTML = ''; return;
+    return;
   }
   const groups = {};
   state.items.forEach(i => (groups[i.cat] = groups[i.cat] || []).push(i));
@@ -239,16 +239,13 @@ function renderList(){
   $('list').innerHTML = order.map(c => {
     const items = groups[c].slice().sort((a,b)=>a.done-b.done);
     return `<h2>${esc(c)}</h2><ul>` + items.map(i => {
-      const meta = [i.qty && `× ${esc(i.qty)}`, i.price && money(lineTotal(i))].filter(Boolean).join(' · ');
+      const meta = i.qty ? `× ${esc(i.qty)}` : '';
       return `<li class="item ${i.done?'done':''}">
         <input type="checkbox" data-toggle="${esc(i.id)}" ${i.done?'checked':''} aria-label="Got ${esc(i.name)}">
         <div class="name">${esc(i.name)}${meta?`<div class="meta">${meta}</div>`:''}</div>
         <button class="x" data-del="${esc(i.id)}" aria-label="Remove">×</button></li>`;
     }).join('') + '</ul>';
   }).join('');
-  const est = state.items.reduce((s,i)=>s+lineTotal(i),0);
-  const cart = state.items.filter(i=>i.done).reduce((s,i)=>s+lineTotal(i),0);
-  $('totals').innerHTML = est ? `<span>In cart: ${money(cart)}</span><span>Estimated: ${money(est)}</span>` : '';
 }
 
 function renderQuick(){
@@ -266,30 +263,27 @@ function renderHistory(){
     $('stats').innerHTML = '<div class="empty" style="padding:8px">Stats show up after your first trip.</div>';
     return;
   }
-  $('history').innerHTML = '<h2 style="margin-top:0">Trips</h2>' + trips.map(t=>{
-    const d = new Date(t.date);
-    return `<details class="trip"><summary><span>${d.toLocaleDateString(undefined,{weekday:'short',month:'short',day:'numeric',year:'numeric'})}</span><span>${t.total?money(t.total)+" · ":''}${t.items.length} items</span></summary>
-      <div class="items">${t.items.map(i=>esc(i.name)+(i.qty?` ×${esc(i.qty)}`:'')+(i.price?` (${money(lineTotal(i))})`:'')).join(', ')}</div>
+  $('history').innerHTML = '<h2 style="margin-top:0">Receipts</h2>' + trips.map(t=>{
+    const n = t.items.reduce((a,i)=>a+(parseFloat(i.qty)||1),0);
+    return `<details class="trip"><summary><span>🧾 ${fmtDate(t.date)}</span><span class="chev">${t.items.length} item${t.items.length>1?'s':''} ▾</span></summary>
+      <ul class="receipt">${t.items.map(i=>`<li><span>${esc(i.name)}</span><span>×${esc(i.qty||'1')}</span></li>`).join('')}</ul>
       <div class="actions" style="margin-top:8px"><button class="ghost" data-readd="${esc(t.id)}">Add these to list</button><button class="danger" data-deltrip="${esc(t.id)}">Delete</button></div></details>`;
   }).join('');
 
   const now = new Date();
-  const monthTotal = trips.filter(t=>{const d=new Date(t.date);return d.getMonth()===now.getMonth()&&d.getFullYear()===now.getFullYear();}).reduce((s,t)=>s+(t.total||0),0);
-  const all = trips.reduce((s,t)=>s+(t.total||0),0);
-  const priced = trips.filter(t=>t.total);
-  const avg = priced.length ? all/priced.length : 0;
+  const thisMonth = trips.filter(t=>{const d=new Date(t.date);return d.getMonth()===now.getMonth()&&d.getFullYear()===now.getFullYear();});
   const top = Object.values(pastInfo()).sort((a,b)=>b.count-a.count).slice(0,3).map(x=>esc(x.name)).join(', ');
   $('stats').innerHTML = `<h2 style="margin-top:0">Stats</h2>
-    <div class="stat"><span>This month</span><b>${money(monthTotal)}</b></div>
-    <div class="stat"><span>Avg per trip</span><b>${money(avg)}</b></div>
-    <div class="stat"><span>Trips logged</span><b>${trips.length}</b></div>
+    <div class="stat"><span>Trips this month</span><b>${thisMonth.length}</b></div>
+    <div class="stat"><span>Items this month</span><b>${thisMonth.reduce((a,t)=>a+t.items.length,0)}</b></div>
+    <div class="stat"><span>Receipts logged</span><b>${trips.length}</b></div>
     <div class="stat"><span>Most bought</span><b style="text-align:right">${top||'—'}</b></div>`;
 }
 
 function renderAll(){ renderCats(); renderList(); renderQuick(); renderHistory(); }
 
 function addItems(list){
-  const fresh = list.filter(i=>i.name.trim()).map(i=>({ id:uid(), name:i.name.trim(), qty:i.qty||'', cat:i.cat||'Other', price:i.price||'' }));
+  const fresh = list.filter(i=>i.name.trim()).map(i=>({ id:uid(), name:i.name.trim(), qty:i.qty||'', cat:i.cat||'Other' }));
   const dupes = fresh.filter(i=>state.items.some(x=>!x.done && x.name.toLowerCase()===i.name.toLowerCase()));
   if(fresh.length===1 && dupes.length){ toast(`${fresh[0].name} is already on the list`); return; }
   send({ action:'add', items:fresh });
@@ -298,18 +292,18 @@ function addItems(list){
 /* ---------- Events ---------- */
 $('addForm').addEventListener('submit', e=>{
   e.preventDefault();
-  addItems([{ name:$('name').value, qty:$('qty').value.trim(), cat:$('cat').value, price:$('price').value.replace(/[^0-9.]/g,'') }]);
-  $('name').value=''; $('qty').value=''; $('price').value=''; $('name').focus();
+  addItems([{ name:$('name').value, qty:$('qty').value.trim(), cat:$('cat').value }]);
+  $('name').value=''; $('qty').value=''; $('name').focus();
 });
 $('name').addEventListener('change', ()=>{
   const p = pastInfo()[$('name').value.trim().toLowerCase()];
-  if(p){ if(state.cats.includes(p.cat)) $('cat').value=p.cat; if(p.price && !$('price').value) $('price').value=p.price; }
+  if(p && state.cats.includes(p.cat)) $('cat').value=p.cat;
 });
 
 document.addEventListener('click', e=>{
   const t = e.target, d = t.dataset;
   if(d.del) send({ action:'remove', id:d.del });
-  if(d.quick){ const p = pastInfo()[d.quick.toLowerCase()]; addItems([{ name:p.name, cat:p.cat, price:p.price }]); }
+  if(d.quick){ const p = pastInfo()[d.quick.toLowerCase()]; addItems([{ name:p.name, cat:p.cat }]); }
   if(d.deltrip && confirmInline(t)) send({ action:'deleteTrip', id:d.deltrip });
   if(d.readd){ const tr = state.trips.find(x=>x.id===d.readd); addItems(tr.items); toast('Added to list'); }
   if(d.delcat) send({ action:'removeCat', name:d.delcat });

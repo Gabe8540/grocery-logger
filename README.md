@@ -36,3 +36,10 @@ Claude adds things by putting small `.json` files in the **Grocery Logger Inbox*
 - `"type": "list"` entries go on the **shopping list**.
 
 Each entry has a unique `id` and is only added once. The Sheet's **Imported** tab keeps track.
+
+## How the Sheet is laid out
+- **Trips:** each receipt is one bold row; click the **+** beside it to expand its items. No prices are stored.
+- **Categories:** every category, the items you've bought in it, and how many times.
+- **List:** the current shopping list.
+
+After changing `Code.gs`, run **setup** once in the editor, then **Deploy → Manage deployments → Edit → New version**.
