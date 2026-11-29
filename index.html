@@ -141,7 +141,7 @@
 </nav>
 <div class="toast" id="toast"></div>
 
-<script src="config.js"></script>
+<script>document.write('<script src="config.js?v=' + Date.now() + '"><\/script>')</script>
 <script>
 const KEY = 'grocery-logger-v1';
 const CACHE_KEY = 'grocery-logger-sheet-cache';
@@ -161,6 +161,19 @@ function toast(msg){ const t=$('toast'); t.textContent=msg; t.classList.add('sho
 function setStatus(txt, bad){ const s=$('sync'); s.textContent=txt; s.style.color = bad ? 'var(--danger)' : 'var(--muted)'; }
 
 /* ---------- Storage ---------- */
+// Merges receipts that are the same trip (same id, or same day with the same items); keeps the newest copy
+function dedupeTrips(trips){
+  const byKey = new Map();
+  trips.slice().sort((a,b)=>a.date-b.date).forEach(t=>{
+    const day = new Date(t.date).toDateString();
+    const sig = day + '|' + t.items.map(i=>String(i.name).toLowerCase().replace(/\(.*?\)/g,'').trim()).sort().join(',');
+    const prev = [...byKey.entries()].find(([k,v])=>v.id===t.id || k===sig);
+    if(prev) byKey.delete(prev[0]);
+    byKey.set(sig, t);
+  });
+  return [...byKey.values()];
+}
+
 function loadLocal(){
   try{ const s = JSON.parse(localStorage.getItem(REMOTE ? CACHE_KEY : KEY)); if(s && s.items) state = Object.assign(state, s); }catch(e){}
 }
@@ -267,7 +280,7 @@ function renderQuick(){
 }
 
 function renderHistory(){
-  const trips = state.trips.slice().sort((a,b)=>b.date-a.date);
+  const trips = dedupeTrips(state.trips).sort((a,b)=>b.date-a.date);
   if(!trips.length){
     $('history').innerHTML = '<div class="empty">No trips logged yet. Check items off your list, then tap "Log trip".</div>';
     $('stats').innerHTML = '<div class="empty" style="padding:8px">Stats show up after your first trip.</div>';
@@ -397,7 +410,10 @@ if(REMOTE){
   });
 }
 
-loadLocal(); renderAll();
+loadLocal();
+if(REMOTE){ try{ localStorage.removeItem(KEY); }catch(e){} }   // shared mode: drop the old on-this-device copy
+state.trips = dedupeTrips(state.trips); saveLocal();
+renderAll();
 if(REMOTE){
   setStatus('Connecting…'); pull();
   setInterval(pull, 5000);
