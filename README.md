@@ -19,7 +19,8 @@ A shared grocery list and shopping-trip log that runs in any browser. Nobody nee
    - **Who has access:** Anyone
 5. Click **Deploy**, then **Authorize access**. Pick your Google account. If Google warns that the app isn't verified, tap **Advanced → Go to (project name) (unsafe)**. This is your own script, so it's safe to continue. Then tap **Allow**.
 6. Copy the **Web app URL**. It ends in `/exec`.
-7. Paste that URL into `config.js` between the quotes and commit the change.
+7. In the editor, pick **setup** from the function dropdown at the top and press **Run** once. This creates the tabs and imports anything already in the inbox folder.
+8. Send Claude the Web app URL (or paste it into `config.js` yourself).
 
 The List, Trips and Categories tabs are created in the Sheet the first time the page connects.
 
@@ -27,4 +28,11 @@ The List, Trips and Categories tabs are created in the Sheet the first time the 
 Use **Deploy → Manage deployments → Edit (pencil) → Version: New version → Deploy**. That keeps the same URL. If you choose "New deployment" instead, you get a new URL and have to update `config.js`.
 
 ## Privacy note
-Anyone who has the page link can add to and edit the shared list, so only share it with people you trust. They can't see or open the rest of your Google Drive. The script can only read and write this one Sheet.
+Anyone who has the page link can add to and edit the shared list, so only share it with people you trust. They can't see or open the rest of your Google Drive. When you authorize the script, Google will say it can access your Drive, because it needs that to read the inbox folder. The code only opens that one folder and this Sheet.
+
+## Adding items through Claude (Google Drive inbox)
+Claude adds things by putting small `.json` files in the **Grocery Logger Inbox** folder in your Google Drive. The Sheet's script checks that folder whenever the page is opened (at most every 20 seconds). It adds what it finds to the Sheet and moves each file to the trash. No new grocery data goes into this public repo.
+- `"type": "trip"` entries go to **History** as a logged trip, like one made from a receipt.
+- `"type": "list"` entries go on the **shopping list**.
+
+Each entry has a unique `id` and is only added once. The Sheet's **Imported** tab keeps track.

@@ -174,12 +174,19 @@ function apply(op){
     case 'deleteTrip': s.trips = s.trips.filter(x=>x.id!==op.id); break;
     case 'addCat': if(!s.cats.includes(op.name)) s.cats.splice(Math.max(s.cats.length-1,0),0,op.name); break;
     case 'removeCat': s.cats = s.cats.filter(c=>c!==op.name); break;
+    case 'inbox': op.entries.forEach(en=>{
+      if(en.type==='trip'){
+        if(!s.trips.some(t=>t.id===en.id)) s.trips.push({ id:en.id, date:en.date||Date.now(), items:en.items, total:en.items.reduce((a,i)=>a+lineTotal(i),0) });
+      } else {
+        en.items.forEach((i,ix)=>{ if(!s.items.some(x=>!x.done && x.name.toLowerCase()===i.name.toLowerCase())) s.items.push({ id:en.id+'-'+ix, name:i.name, qty:i.qty||'', cat:i.cat||'Other', price:i.price||'', done:false }); });
+      }
+    }); break;
   }
 }
 
 async function send(op){
   apply(op); saveLocal(); renderAll();
-  if(!REMOTE) return;
+  if(!REMOTE) return true;
   pending++; setStatus('Saving…');
   try{
     const r = await fetch(REMOTE, { method:'POST', headers:{'Content-Type':'text/plain;charset=utf-8'}, body: JSON.stringify(op) });
@@ -187,9 +194,9 @@ async function send(op){
     if(!j.ok) throw new Error(j.error);
     pending--;
     if(!pending){ state = j.state; saveLocal(); renderAll(); }
-    setStatus('Synced ✓');
+    setStatus('Synced ✓'); return true;
   }catch(e){
-    pending--; setStatus('Not synced – check connection', true); toast('Could not reach the shared list');
+    pending--; setStatus('Not synced – check connection', true); toast('Could not reach the shared list'); return false;
   }
 }
 
