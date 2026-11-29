@@ -23,6 +23,7 @@
   .card{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:12px;margin-bottom:12px}
   form.add{display:grid;grid-template-columns:1fr 64px;gap:8px}
   form.add .row2{grid-column:1/-1;display:grid;grid-template-columns:1fr auto;gap:8px}
+  form.add .row3{grid-column:1/-1;display:grid;grid-template-columns:1fr 90px;gap:8px}
   input,select,button{font:inherit;color:inherit}
   input,select{width:100%;padding:10px 12px;border:1px solid var(--line);border-radius:10px;background:var(--bg)}
   input:focus,select:focus{outline:2px solid var(--accent);outline-offset:-1px}
@@ -55,6 +56,7 @@
   ul.receipt{margin:8px 0 0;padding:0}
   ul.receipt li{display:flex;justify-content:space-between;padding:6px 2px;border-bottom:1px dashed var(--line);font-size:15px}
   ul.receipt li span:last-child{color:var(--muted)}
+  ul.receipt li small{display:block;color:var(--muted);font-size:12px}
   .stat{display:flex;justify-content:space-between;padding:6px 4px}
   .hidden{display:none}
   .toast{position:fixed;left:50%;bottom:90px;transform:translateX(-50%);background:var(--ink);color:var(--bg);padding:8px 14px;border-radius:999px;font-size:14px;opacity:0;transition:opacity .2s;pointer-events:none}
@@ -74,7 +76,12 @@
     <div class="card">
       <form class="add" id="addForm" autocomplete="off">
         <input id="name" placeholder="Add an item…" list="pastItems" required>
-        <input id="qty" placeholder="Qty" inputmode="decimal">
+        <input id="qty" placeholder="Qty" inputmode="decimal" title="How many you're buying">
+        <div class="row3">
+          <input id="type" placeholder="Type (Pack, Single…)" list="typeList">
+          <input id="units" placeholder="Units" inputmode="numeric" title="How many are inside, e.g. 24 for a 24-pack">
+        </div>
+        <datalist id="typeList"><option>Single</option><option>Pack</option><option>Bag</option><option>Box</option><option>Bottle</option><option>Can</option><option>Carton</option><option>Jar</option><option>Bunch</option><option>lb</option></datalist>
         <div class="row2">
           <select id="cat"></select>
           <button type="submit">Add</button>
@@ -146,6 +153,9 @@ let pending = 0;
 const $ = id => document.getElementById(id);
 const esc = s => String(s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const uid = () => Date.now().toString(36) + Math.random().toString(36).slice(2,6);
+const pick = i => ({ name:i.name, qty:i.qty||'', cat:i.cat||'Other', type:i.type||'', units:i.units||'' });
+// "Pack of 24", "Bag", "" …
+const kind = i => { const t=String(i.type||'').trim(), u=String(i.units||'').trim(); return t && u && u!=='1' ? `${t} of ${u}` : (t || (u && u!=='1' ? `${u} units` : '')); };
 const fmtDate = t => new Date(t).toLocaleDateString(undefined,{weekday:'short',month:'short',day:'numeric',year:'numeric'});
 function toast(msg){ const t=$('toast'); t.textContent=msg; t.classList.add('show'); clearTimeout(t._h); t._h=setTimeout(()=>t.classList.remove('show'),1800); }
 function setStatus(txt, bad){ const s=$('sync'); s.textContent=txt; s.style.color = bad ? 'var(--danger)' : 'var(--muted)'; }
@@ -168,7 +178,7 @@ function apply(op){
     case 'clearDone': s.items = s.items.filter(x=>!x.done); break;
     case 'logTrip': {
       const done = s.items.filter(x=>x.done);
-      if(done.length) s.trips.push({ id:uid(), date:Date.now(), items:done.map(i=>({ name:i.name, qty:i.qty, cat:i.cat })) });
+      if(done.length) s.trips.push({ id:uid(), date:Date.now(), items:done.map(pick) });
       s.items = s.items.filter(x=>!x.done); break;
     }
     case 'deleteTrip': s.trips = s.trips.filter(x=>x.id!==op.id); break;
@@ -176,9 +186,9 @@ function apply(op){
     case 'removeCat': s.cats = s.cats.filter(c=>c!==op.name); break;
     case 'inbox': op.entries.forEach(en=>{
       if(en.type==='trip'){
-        if(!s.trips.some(t=>t.id===en.id)) s.trips.push({ id:en.id, date:en.date||Date.now(), items:en.items.map(i=>({ name:i.name, qty:i.qty||'', cat:i.cat||'Other' })) });
+        if(!s.trips.some(t=>t.id===en.id)) s.trips.push({ id:en.id, date:en.date||Date.now(), items:en.items.map(pick) });
       } else {
-        en.items.forEach((i,ix)=>{ if(!s.items.some(x=>!x.done && x.name.toLowerCase()===i.name.toLowerCase())) s.items.push({ id:en.id+'-'+ix, name:i.name, qty:i.qty||'', cat:i.cat||'Other', done:false }); });
+        en.items.forEach((i,ix)=>{ if(!s.items.some(x=>!x.done && x.name.toLowerCase()===i.name.toLowerCase())) s.items.push({ id:en.id+'-'+ix, ...pick(i), done:false }); });
       }
     }); break;
   }
@@ -213,8 +223,8 @@ function pastInfo(){
   const map = {};
   state.trips.forEach(tr => tr.items.forEach(i => {
     const k = i.name.toLowerCase();
-    map[k] = map[k] || { name:i.name, count:0, cat:i.cat };
-    map[k].count++; map[k].cat = i.cat;
+    map[k] = map[k] || { name:i.name, count:0 };
+    map[k].count++; Object.assign(map[k], { cat:i.cat, type:i.type||'', units:i.units||'' });
   }));
   return map;
 }
@@ -239,7 +249,7 @@ function renderList(){
   $('list').innerHTML = order.map(c => {
     const items = groups[c].slice().sort((a,b)=>a.done-b.done);
     return `<h2>${esc(c)}</h2><ul>` + items.map(i => {
-      const meta = i.qty ? `× ${esc(i.qty)}` : '';
+      const meta = [i.qty && `× ${esc(i.qty)}`, kind(i) && esc(kind(i))].filter(Boolean).join(' · ');
       return `<li class="item ${i.done?'done':''}">
         <input type="checkbox" data-toggle="${esc(i.id)}" ${i.done?'checked':''} aria-label="Got ${esc(i.name)}">
         <div class="name">${esc(i.name)}${meta?`<div class="meta">${meta}</div>`:''}</div>
@@ -266,7 +276,7 @@ function renderHistory(){
   $('history').innerHTML = '<h2 style="margin-top:0">Receipts</h2>' + trips.map(t=>{
     const n = t.items.reduce((a,i)=>a+(parseFloat(i.qty)||1),0);
     return `<details class="trip"><summary><span>🧾 ${fmtDate(t.date)}</span><span class="chev">${t.items.length} item${t.items.length>1?'s':''} ▾</span></summary>
-      <ul class="receipt">${t.items.map(i=>`<li><span>${esc(i.name)}</span><span>×${esc(i.qty||'1')}</span></li>`).join('')}</ul>
+      <ul class="receipt">${t.items.map(i=>`<li><span>${esc(i.name)}${kind(i)?`<small>${esc(kind(i))}</small>`:''}</span><span>×${esc(i.qty||'1')}</span></li>`).join('')}</ul>
       <div class="actions" style="margin-top:8px"><button class="ghost" data-readd="${esc(t.id)}">Add these to list</button><button class="danger" data-deltrip="${esc(t.id)}">Delete</button></div></details>`;
   }).join('');
 
@@ -283,7 +293,7 @@ function renderHistory(){
 function renderAll(){ renderCats(); renderList(); renderQuick(); renderHistory(); }
 
 function addItems(list){
-  const fresh = list.filter(i=>i.name.trim()).map(i=>({ id:uid(), name:i.name.trim(), qty:i.qty||'', cat:i.cat||'Other' }));
+  const fresh = list.filter(i=>i.name.trim()).map(i=>({ id:uid(), ...pick({ ...i, name:i.name.trim() }) }));
   const dupes = fresh.filter(i=>state.items.some(x=>!x.done && x.name.toLowerCase()===i.name.toLowerCase()));
   if(fresh.length===1 && dupes.length){ toast(`${fresh[0].name} is already on the list`); return; }
   send({ action:'add', items:fresh });
@@ -292,18 +302,19 @@ function addItems(list){
 /* ---------- Events ---------- */
 $('addForm').addEventListener('submit', e=>{
   e.preventDefault();
-  addItems([{ name:$('name').value, qty:$('qty').value.trim(), cat:$('cat').value }]);
-  $('name').value=''; $('qty').value=''; $('name').focus();
+  addItems([{ name:$('name').value, qty:$('qty').value.trim(), cat:$('cat').value, type:$('type').value.trim(), units:$('units').value.replace(/[^0-9.]/g,'') }]);
+  $('name').value=''; $('qty').value=''; $('type').value=''; $('units').value=''; $('name').focus();
 });
 $('name').addEventListener('change', ()=>{
   const p = pastInfo()[$('name').value.trim().toLowerCase()];
-  if(p && state.cats.includes(p.cat)) $('cat').value=p.cat;
+  if(!p) return; if(state.cats.includes(p.cat)) $('cat').value=p.cat;
+  if(p.type && !$('type').value) $('type').value=p.type; if(p.units && !$('units').value) $('units').value=p.units;
 });
 
 document.addEventListener('click', e=>{
   const t = e.target, d = t.dataset;
   if(d.del) send({ action:'remove', id:d.del });
-  if(d.quick){ const p = pastInfo()[d.quick.toLowerCase()]; addItems([{ name:p.name, cat:p.cat }]); }
+  if(d.quick){ const p = pastInfo()[d.quick.toLowerCase()]; addItems([{ name:p.name, cat:p.cat, type:p.type, units:p.units }]); }
   if(d.deltrip && confirmInline(t)) send({ action:'deleteTrip', id:d.deltrip });
   if(d.readd){ const tr = state.trips.find(x=>x.id===d.readd); addItems(tr.items); toast('Added to list'); }
   if(d.delcat) send({ action:'removeCat', name:d.delcat });
@@ -339,7 +350,7 @@ $('shareList').addEventListener('click', async ()=>{
   const open = state.items.filter(i=>!i.done);
   const text = REMOTE
     ? 'Our shared grocery list – add or check things off here:\n' + location.href.split('?')[0]
-    : 'Grocery list:\n' + open.map(i=>'• '+i.name+(i.qty?` ×${i.qty}`:'')).join('\n');
+    : 'Grocery list:\n' + open.map(i=>'• '+i.name+(i.qty?` ×${i.qty}`:'')+(kind(i)?` (${kind(i)})`:'')).join('\n');
   if(!REMOTE && !open.length){ toast('Nothing left to buy'); return; }
   try{
     if(navigator.share) await navigator.share({ text });

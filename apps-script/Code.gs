@@ -11,9 +11,10 @@
  */
 
 const DEFAULT_CATS = ['Produce','Meat & Seafood','Dairy & Eggs','Bakery','Pantry','Frozen','Snacks','Drinks','Household','Other'];
-const LIST_HEAD  = ['id','name','qty','cat','done','addedAt'];
+// qty = how many you bought; type = how it's sold (Pack, Single, Bag…); units = how many are inside (24 for a 24-pack)
+const LIST_HEAD  = ['id','name','qty','type','units','cat','done','addedAt'];
 // Each receipt is a header row (row = 'receipt') with its items grouped underneath (row = 'item')
-const TRIPS_HEAD = ['receiptId','date','item','qty','category','row'];
+const TRIPS_HEAD = ['receiptId','date','item','qty','type','units','category','row'];
 const CATS_HEAD  = ['name','items bought','times bought'];
 
 function sheet_(name, head) {
@@ -41,14 +42,14 @@ function rows_(sh) {
 
 function readState_() {
   const items = rows_(listSh()).filter(r => r.id).map(r => ({
-    id: String(r.id), name: String(r.name), qty: String(r.qty), cat: String(r.cat),
+    id: String(r.id), name: String(r.name), qty: String(r.qty), type: String(r.type || ''), units: String(r.units || ''), cat: String(r.cat),
     done: r.done === true || r.done === 'TRUE'
   }));
   const tripMap = {};
   rows_(tripsSh()).filter(r => r.receiptId && r.row === 'item').forEach(r => {
     const id = String(r.receiptId);
     const t = tripMap[id] || (tripMap[id] = { id, date: new Date(r.date).getTime(), items: [] });
-    t.items.push({ name: String(r.item), qty: String(r.qty), cat: String(r.category) });
+    t.items.push({ name: String(r.item), qty: String(r.qty), type: String(r.type || ''), units: String(r.units || ''), cat: String(r.category) });
   });
   const cats = rows_(catsSh()).map(r => String(r.name)).filter(Boolean);
   return { items, trips: Object.values(tripMap), cats };
@@ -73,8 +74,8 @@ function writeReceipt_(id, date, items) {
   T.setRowGroupControlPosition(SpreadsheetApp.GroupControlTogglePosition.BEFORE);
   const start = T.getLastRow() + 1, when = new Date(date || Date.now());
   const label = '🧾 Receipt – ' + items.length + ' item' + (items.length > 1 ? 's' : '');
-  const rows = [[id, when, label, '', '', 'receipt']].concat(
-    items.map(i => [id, when, safe_(i.name), safe_(i.qty || '1'), safe_(i.cat || 'Other'), 'item']));
+  const rows = [[id, when, label, '', '', '', '', 'receipt']].concat(
+    items.map(i => [id, when, safe_(i.name), safe_(i.qty || '1'), safe_(i.type || ''), safe_(i.units || ''), safe_(i.cat || 'Other'), 'item']));
   T.getRange(start, 1, rows.length, TRIPS_HEAD.length).setValues(rows);
   T.getRange(start, 1, 1, TRIPS_HEAD.length).setFontWeight('bold').setBackground('#e3f0e8');
   T.getRange(start + 1, 1, items.length, TRIPS_HEAD.length).setFontWeight('normal').setBackground(null);
@@ -102,18 +103,32 @@ function refreshCats_() {
   }));
 }
 
+const listRow_ = (id, i) => [id, safe_(i.name), safe_(i.qty || ''), safe_(i.type || ''), safe_(i.units || ''), safe_(i.cat || 'Other'), false, new Date()];
+
+// Deletes and recreates a tab with a new header; returns its old rows so they can be copied back
+function rebuild_(name, head) {
+  const ss = SpreadsheetApp.getActiveSpreadsheet(), old = ss.getSheetByName(name);
+  const rows = old ? rows_(old) : [];
+  if (old) ss.deleteSheet(old);
+  const sh = sheet_(name, head);
+  return { sh, rows };
+}
+
 // One-time upgrade of older layouts (with price columns) to the receipt layout
 function migrate_() {
   const L = listSh(), lh = L.getRange(1, 1, 1, L.getLastColumn()).getValues()[0];
-  const pi = lh.indexOf('price');
-  if (pi >= 0) L.deleteColumn(pi + 1);
+  if (lh.join() !== LIST_HEAD.join()) {
+    const { sh, rows } = rebuild_('List', LIST_HEAD);
+    const vals = rows.filter(r => r.id).map(r => LIST_HEAD.map(h => r[h] === undefined ? '' : r[h]));
+    if (vals.length) sh.getRange(2, 1, vals.length, LIST_HEAD.length).setValues(vals);
+  }
   const T = tripsSh(), th = T.getRange(1, 1, 1, T.getLastColumn()).getValues()[0];
   if (th.join() !== TRIPS_HEAD.join()) {
     const old = rows_(T), trips = {};
     old.forEach(r => {
       const id = String(r.tripId || r.receiptId || ''); if (!id || r.row === 'receipt') return;
       const t = trips[id] || (trips[id] = { date: r.date, items: [] });
-      t.items.push({ name: r.name || r.item, qty: r.qty, cat: r.cat || r.category });
+      t.items.push({ name: r.name || r.item, qty: r.qty, type: r.type || '', units: r.units || '', cat: r.cat || r.category });
     });
     const ss = SpreadsheetApp.getActiveSpreadsheet();
     ss.deleteSheet(T);
@@ -129,17 +144,23 @@ const INBOX_FOLDER = 'Grocery Logger Inbox';
 function applyEntries_(entries) {
   const L = listSh(), S = seenSh(), seen = new Set(rows_(S).map(r => String(r.entryId)));
   (entries || []).forEach(en => {
-    if (!en || !en.id || seen.has(String(en.id)) || !Array.isArray(en.items)) return;
+    // entryId (if given) is what's tracked as "already added", so a corrected receipt can reuse the receipt's id
+    const key = String(en.entryId || en.id);
+    if (!en || !en.id || seen.has(key) || !Array.isArray(en.items)) return;
     if (en.type === 'trip') {
+      if (en.replace) {   // replace an existing receipt with a corrected version
+        const T = tripsSh();
+        deleteRows_(T, rows_(T).filter(r => String(r.receiptId) === String(en.id)).map(r => r._row));
+      }
       writeReceipt_(en.id, en.date, en.items);
     } else {
       const open = new Set(rows_(L).filter(r => r.done !== true).map(r => String(r.name).toLowerCase()));
       en.items.forEach((i, ix) => {
-        if (!open.has(String(i.name).toLowerCase())) L.appendRow([en.id + '-' + ix, safe_(i.name), safe_(i.qty || ''), safe_(i.cat || 'Other'), false, new Date()]);
+        if (!open.has(String(i.name).toLowerCase())) L.appendRow(listRow_(en.id + '-' + ix, i));
       });
     }
-    S.appendRow([String(en.id), new Date()]);
-    seen.add(String(en.id));
+    S.appendRow([key, new Date()]);
+    seen.add(key);
   });
   refreshCats_();
 }
@@ -200,7 +221,7 @@ function doPost(e) {
       case 'add': {
         (op.items || []).forEach(i => {
           const exists = rows_(L).some(r => !(r.done === true) && String(r.name).toLowerCase() === String(i.name).toLowerCase());
-          if (!exists) L.appendRow([i.id, safe_(i.name), safe_(i.qty || ''), safe_(i.cat || 'Other'), false, new Date()]);
+          if (!exists) L.appendRow(listRow_(i.id, i));
         });
         break;
       }
@@ -221,7 +242,7 @@ function doPost(e) {
         const done = rows_(L).filter(r => r.done === true);
         if (done.length) {
           const now = new Date();
-          writeReceipt_(now.getTime().toString(36), now, done.map(r => ({ name: r.name, qty: r.qty, cat: r.cat })));
+          writeReceipt_(now.getTime().toString(36), now, done.map(r => ({ name: r.name, qty: r.qty, type: r.type, units: r.units, cat: r.cat })));
           deleteRows_(L, done.map(r => r._row));
           refreshCats_();
         }

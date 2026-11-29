@@ -38,7 +38,7 @@ Claude adds things by putting small `.json` files in the **Grocery Logger Inbox*
 Each entry has a unique `id` and is only added once. The Sheet's **Imported** tab keeps track.
 
 ## How the Sheet is laid out
-- **Trips:** each receipt is one bold row; click the **+** beside it to expand its items. No prices are stored.
+- **Trips:** each receipt is one bold row; click the **+** beside it to expand its items. Each item has **qty** (how many you bought), **type** (Pack, Single, Bag…) and **units** (how many are inside, e.g. 24). No prices are stored.
 - **Categories:** every category, the items you've bought in it, and how many times.
 - **List:** the current shopping list.
 
