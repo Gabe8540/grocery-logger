@@ -123,6 +123,33 @@ function rebuild_(name, head) {
 }
 
 // One-time upgrade of older layouts (with price columns) to the receipt layout
+// Reads every receipt from the Trips tab, in order
+function collectTrips_() {
+  const order = [], map = {};
+  rows_(tripsSh()).forEach(r => {
+    if (!r.receiptId || r.row !== 'item') return;
+    const id = String(r.receiptId);
+    if (!map[id]) { map[id] = { id, date: r.date, items: [] }; order.push(map[id]); }
+    map[id].items.push({ name: r.item, qty: r.qty, type: r.type, units: r.units, cat: r.category });
+  });
+  return order;
+}
+
+// Rewrites the whole Trips tab from scratch so every receipt's dropdown lines up (no blank or stray rows)
+function rewriteTrips_(trips) {
+  const ss = SpreadsheetApp.getActiveSpreadsheet(), old = ss.getSheetByName('Trips');
+  if (old) ss.deleteSheet(old);
+  const T = tripsSh();
+  trips.forEach(t => writeReceipt_(t.id, t.date, t.items));
+  ss.setActiveSheet(T); ss.moveActiveSheet(2);
+}
+
+// Run from the editor any time the Trips tab looks messed up
+function rebuildTrips() {
+  rewriteTrips_(collectTrips_());
+  refreshCats_();
+}
+
 function migrate_() {
   const L = listSh(), lh = L.getRange(1, 1, 1, L.getLastColumn()).getValues()[0];
   if (lh.join() !== LIST_HEAD.join()) {
@@ -156,11 +183,13 @@ function applyEntries_(entries) {
     const key = String(en.entryId || en.id);
     if (!en || !en.id || seen.has(key) || !Array.isArray(en.items)) return;
     if (en.type === 'trip') {
-      if (en.replace) {   // replace an existing receipt with a corrected version
-        const T = tripsSh();
-        deleteRows_(T, rows_(T).filter(r => String(r.receiptId) === String(en.id)).map(r => r._row));
+      const trips = collectTrips_(), at = trips.findIndex(t => t.id === String(en.id));
+      if (en.replace && at >= 0) {   // swap in a corrected version, keeping its place in the list
+        trips[at] = { id: String(en.id), date: en.date || trips[at].date, items: en.items };
+        rewriteTrips_(trips);
+      } else {
+        writeReceipt_(en.id, en.date, en.items);
       }
-      writeReceipt_(en.id, en.date, en.items);
     } else {
       const open = new Set(rows_(L).filter(r => r.done !== true).map(r => String(r.name).toLowerCase()));
       en.items.forEach((i, ix) => {
@@ -204,7 +233,7 @@ function setup() {
   listSh(); tripsSh(); catsSh(); seenSh();
   migrate_();
   importDrive_(true);
-  refreshCats_();
+  rebuildTrips();
   tidy_();
 }
 
@@ -267,8 +296,7 @@ function doPost(e) {
         break;
       }
       case 'deleteTrip': {
-        const T = tripsSh();
-        deleteRows_(T, rows_(T).filter(r => String(r.receiptId) === op.id).map(r => r._row));
+        rewriteTrips_(collectTrips_().filter(t => t.id !== String(op.id)));
         refreshCats_();
         break;
       }
