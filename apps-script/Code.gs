@@ -15,7 +15,8 @@ const DEFAULT_CATS = ['Produce','Meat & Seafood','Dairy & Eggs','Bakery','Pantry
 const LIST_HEAD  = ['id','name','qty','type','units','cat','done','addedAt'];
 // Each receipt is a header row (row = 'receipt') with its items grouped underneath (row = 'item')
 const TRIPS_HEAD = ['receiptId','date','item','qty','type','units','category','row'];
-const CATS_HEAD  = ['name','items bought','times bought'];
+// items = how many different items; total units = qty × units (a 24-pack counts as 24); trips = receipts it showed up on
+const CATS_HEAD  = ['name','items bought','items','total units','trips'];
 
 function sheet_(name, head) {
   const ss = SpreadsheetApp.getActiveSpreadsheet();
@@ -88,19 +89,25 @@ function writeReceipt_(id, date, items) {
 function refreshCats_() {
   const C = catsSh();
   const head = C.getRange(1, 1, 1, CATS_HEAD.length).getValues()[0];
-  if (head.join() !== CATS_HEAD.join()) C.getRange(1, 1, 1, CATS_HEAD.length).setValues([CATS_HEAD]).setFontWeight('bold');
+  if (head.join() !== CATS_HEAD.join()) {
+    if (C.getLastColumn() > CATS_HEAD.length) C.getRange(1, CATS_HEAD.length + 1, C.getMaxRows(), C.getLastColumn() - CATS_HEAD.length).clearContent();
+    C.getRange(1, 1, 1, CATS_HEAD.length).setValues([CATS_HEAD]).setFontWeight('bold');
+  }
   const byCat = {};
   rows_(tripsSh()).filter(r => r.row === 'item').forEach(r => {
     const c = String(r.category || 'Other'), n = String(r.item);
-    const e = byCat[c] || (byCat[c] = { names: {}, count: 0 });
-    e.names[n] = true; e.count += parseFloat(r.qty) || 1;
+    const units = (parseFloat(r.qty) || 1) * (parseFloat(r.units) || 1);
+    const e = byCat[c] || (byCat[c] = { names: {}, units: 0, trips: {} });
+    e.names[n] = (e.names[n] || 0) + units; e.units += units; e.trips[String(r.receiptId)] = true;
   });
   const names = rows_(C).map(r => String(r.name)).filter(Boolean);
   Object.keys(byCat).forEach(c => { if (!names.includes(c)) names.push(c); });
   if (C.getLastRow() > 1) C.getRange(2, 1, C.getLastRow() - 1, CATS_HEAD.length).clearContent();
   if (names.length) C.getRange(2, 1, names.length, CATS_HEAD.length).setValues(names.map(n => {
     const e = byCat[n];
-    return [n, e ? Object.keys(e.names).join(', ') : '', e ? e.count : 0];
+    if (!e) return [n, '', 0, 0, 0];
+    const list = Object.keys(e.names).map(k => e.names[k] > 1 ? `${k} ×${e.names[k]}` : k).join(', ');
+    return [n, list, Object.keys(e.names).length, e.units, Object.keys(e.trips).length];
   }));
 }
 

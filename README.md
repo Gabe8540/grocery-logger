@@ -39,7 +39,7 @@ Each entry has a unique `id` and is only added once. The Sheet's **Imported** ta
 
 ## How the Sheet is laid out
 - **Trips:** each receipt is one bold row; click the **+** beside it to expand its items. Each item has **qty** (how many you bought), **type** (Pack, Single, Bag…) and **units** (how many are inside, e.g. 24). No prices are stored.
-- **Categories:** every category, the items you've bought in it, and how many times.
+- **Categories:** every category with the items bought in it, **items** (how many different items), **total units** (qty × units, so a 24-pack counts as 24) and **trips** (how many receipts it showed up on).
 - **List:** the current shopping list.
 
 After changing `Code.gs`, run **setup** once in the editor, then **Deploy → Manage deployments → Edit → New version**.
