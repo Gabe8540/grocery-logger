@@ -71,3 +71,43 @@ Reviewed by Gemini (Antigravity) — read-only review of all 7 files and 15 comm
 - Clean, dependency-free single-file frontend with responsive layout, dark mode, inline two-tap confirmation for destructive actions, and debounced Drive polling (20s cache).
 - Uses `LockService.getScriptLock()` in `doGet()`/`doPost()` and descending row deletion in `deleteRows_()`.
 - Explicit formula-injection mitigation helper (`safe_()`) present (needs the gaps above closed).
+
+---
+
+## Follow-up (2026-12-18)
+
+Tests: `node --test tests/*.test.js` runs Code.gs in Node against in-memory stand-ins for the Apps Script services (16 pass, 0 fail). The page was run in Chromium with a stubbed backend at 402x874, 834x1194 and 1280x800. The real Apps Script deployment was not run or redeployed from here.
+
+2026-12-18 findings:
+
+1. High, unauthenticated backend: Fixed in 18cd310 and cd1f3c4. `doGet` and `doPost` check the `PASSPHRASE` script property before the lock and before any sheet access; with the property unset every request is refused (fail closed). The page asks for the passphrase once, keeps it in localStorage, sends it in the POST body or GET query, and asks again after a wrong-passphrase answer. Needs Gabe: see "Steps for Gabe" below. The old URL stays readable in git history and stays an open backend until that deployment is archived.
+2. Medium, formula injection: Fixed in 18cd310. `safe_()` now matches leading spaces, tabs and line breaks, and is applied to ids, Imported keys, and the values that `refreshCats_()` and `migrate_()` write back.
+3. Medium, `true` vs `'TRUE'`: Fixed in 18cd310. `isDone_()` is used in `readState_`, `applyEntries_`, `add`, `clearDone` and `logTrip`.
+4. Medium, inbox import: Fixed in 18cd310. Only `.json` files are read; a file with an invalid entry stays in the folder (its valid entries are still added); read errors go to the Executions log; `replace:true` with empty `items` is refused.
+5. Medium, non-atomic rebuilds: Fixed in 18cd310. `rewriteTrips_()` and `migrate_()` write a temporary tab, then delete the old tab and rename; a blank tab no longer throws.
+6. Medium, `dedupeTrips()`: Fixed in cd1f3c4. Trips merge only by id or by same day with exactly the same names, qty, type and units; dates are compared as times.
+7. Medium, shared mode erases local data: Fixed in cd1f3c4. The `localStorage.removeItem(KEY)` call is gone; the old on-device list stays as a backup.
+8. Medium, failed saves not rolled back: Fixed in cd1f3c4. A failed save restores the last list from the Sheet and reloads it; "Synced" shows only when no save is pending.
+9. Medium, missing validation: Fixed in cd1f3c4. `cleanState()` filters saved data and backup files item by item; quick-add and re-add have null guards.
+10. Low, `refreshCats_()`: Fixed in 18cd310. Items merge by name in any letter case, lb amounts stay in their own row, a qty of 0 stays 0.
+11. Low, null entry and intra-batch duplicates in `applyEntries_()`: Fixed in 18cd310. The guard runs before `en.entryId` is read; the open-items set is updated after each append.
+12. Low, frontend defects: Fixed in cd1f3c4 for unused `n`, whitespace-only submit, unconfirmed category delete, `1.2.3` units, `#hash` in the share link and 1970 dates (now "Unknown date"). Not a bug: `document.write()` (index.html:144) loads a same-origin script synchronously so `SHEET_URL` exists before the main script runs; Chrome only blocks cross-origin writes on slow connections. Not a bug: duplicate items in one local `add` (index.html `apply`) are already caught, because each push goes into `s.items` before the next item is checked.
+13. Low, docs and hygiene: Fixed in c5a980e for the Categories layout, the `.json` inbox rule and the access model. Tests added in 18cd310 (`tests/code-gs.test.js`). Needs Gabe: pick a LICENSE if you want one. No `.gitignore` or CI added: the repo has no build output and no dependencies.
+14. Low, `add` per-item reads and `op.id` coercion: Fixed in 18cd310. `add` reads the List once; `toggle` and `remove` compare `String(op.id)`. Not a bug: `setup()` runs `rebuildTrips()` on purpose to re-align the receipt groups; it is run by hand, once.
+15. Info, commit email and review files: Needs Gabe. Five commits in the last 50 use a non-noreply author email; history is not rewritten. Set `git config user.email` to your GitHub noreply address for future commits. The Apps Script URL in `gpt1.md` is redacted in c5a980e (it stays in history). Deleting the review markdown files is your call.
+
+2026-12-16 items:
+
+- High, unauthenticated backend: same fix as item 1 above.
+- Medium, `done` mismatch: same fix as item 3 above.
+- Low, duplicate items in one `applyEntries_()` batch: same fix as item 11 above.
+
+### Steps for Gabe
+
+1. Open the Sheet, then **Extensions → Apps Script**. Replace `Code.gs` with the new `apps-script/Code.gs` and save.
+2. **Project Settings → Script Properties → Add script property**: `PASSPHRASE` = a long random phrase (at least 5 random words). Save. Do not put it in the repo.
+3. **Deploy → New deployment → Web app**, Execute as: Me, Who has access: Anyone. Copy the new `/exec` URL.
+4. **Deploy → Manage deployments**: archive the old deployment. Until you do, the old URL in git history still answers without a passphrase.
+5. Put the new URL in `config.js` (or send it to Claude) and push.
+6. Open the page, enter the passphrase, check that the list loads. Give the passphrase to the people who share the list.
+7. Run **setup** once from the editor.
