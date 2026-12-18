@@ -59,9 +59,12 @@
   ul.receipt li small{display:block;color:var(--muted);font-size:12px}
   .stat{display:flex;justify-content:space-between;padding:6px 4px}
   .hidden{display:none}
-  .toast{position:fixed;left:50%;bottom:90px;transform:translateX(-50%);background:var(--ink);color:var(--bg);padding:8px 14px;border-radius:999px;font-size:14px;opacity:0;transition:opacity .2s;pointer-events:none}
+  .toast{position:fixed;left:50%;bottom:90px;transform:translateX(-50%);width:max-content;max-width:calc(100vw - 32px);background:var(--ink);color:var(--bg);padding:8px 14px;border-radius:999px;font-size:14px;opacity:0;transition:opacity .2s;pointer-events:none}
   .toast.show{opacity:1}
   small.note{color:var(--muted);display:block;margin-top:8px;font-size:13px}
+  #view-lock{display:none}
+  body.locked #view-lock{display:block}
+  body.locked main > section:not(#view-lock), body.locked nav, body.locked #countLabel{display:none}
 </style>
 </head>
 <body>
@@ -71,6 +74,18 @@
 </header>
 
 <main>
+  <!-- PASSPHRASE (shared mode only) -->
+  <section id="view-lock">
+    <div class="card">
+      <h2 style="margin-top:0">Shared list passphrase</h2>
+      <form id="passForm" style="display:flex;gap:8px" autocomplete="off">
+        <input id="pass" type="password" placeholder="Passphrase" autocomplete="current-password" required>
+        <button type="submit">Unlock</button>
+      </form>
+      <small class="note" id="passNote"></small>
+    </div>
+  </section>
+
   <!-- LIST VIEW -->
   <section id="view-list">
     <div class="card">
@@ -156,17 +171,19 @@ const uid = () => Date.now().toString(36) + Math.random().toString(36).slice(2,6
 const pick = i => ({ name:i.name, qty:i.qty||'', cat:i.cat||'Other', type:i.type||'', units:i.units||'' });
 // "Pack of 24", "Bag", "" …
 const kind = i => { const t=String(i.type||'').trim(), u=String(i.units||'').trim(); return t && u && u!=='1' ? `${t} of ${u}` : (t || (u && u!=='1' ? `${u} units` : '')); };
-const fmtDate = t => new Date(t).toLocaleDateString(undefined,{weekday:'short',month:'short',day:'numeric',year:'numeric'});
+const fmtDate = t => { const d = new Date(t); return t==null || isNaN(d) ? 'Unknown date' : d.toLocaleDateString(undefined,{weekday:'short',month:'short',day:'numeric',year:'numeric'}); };
+// Trip dates can be a number (ms) or a date string; anything unreadable sorts as 0
+const tripTime = t => { const n = typeof t.date==='number' ? t.date : new Date(t.date).getTime(); return isNaN(n) ? 0 : n; };
 function toast(msg){ const t=$('toast'); t.textContent=msg; t.classList.add('show'); clearTimeout(t._h); t._h=setTimeout(()=>t.classList.remove('show'),1800); }
 function setStatus(txt, bad){ const s=$('sync'); s.textContent=txt; s.style.color = bad ? 'var(--danger)' : 'var(--muted)'; }
 
 /* ---------- Storage ---------- */
-// Merges receipts that are the same trip (same id, or same day with the same items); keeps the newest copy
+// Merges receipts that are the same trip (same id, or same day with exactly the same items and amounts); keeps the newest copy
 function dedupeTrips(trips){
   const byKey = new Map();
-  trips.slice().sort((a,b)=>a.date-b.date).forEach(t=>{
-    const day = new Date(t.date).toDateString();
-    const sig = day + '|' + t.items.map(i=>String(i.name).toLowerCase().replace(/\(.*?\)/g,'').trim()).sort().join(',');
+  trips.slice().sort((a,b)=>tripTime(a)-tripTime(b)).forEach(t=>{
+    const day = new Date(tripTime(t)).toDateString();
+    const sig = day + '|' + t.items.map(i=>[String(i.name).toLowerCase().trim(), i.qty||'1', i.type||'', i.units||''].join('/')).sort().join(',');
     const prev = [...byKey.entries()].find(([k,v])=>v.id===t.id || k===sig);
     if(prev) byKey.delete(prev[0]);
     byKey.set(sig, t);
@@ -174,8 +191,18 @@ function dedupeTrips(trips){
   return [...byKey.values()];
 }
 
+// Keeps only well-formed items, trips and categories; returns null if the data is not a list backup at all
+function cleanState(s){
+  if(!s || typeof s!=='object' || !Array.isArray(s.items) || !Array.isArray(s.trips)) return null;
+  const okItem = i => i && typeof i==='object' && typeof i.name==='string' && i.name.trim();
+  return {
+    items: s.items.filter(i=>okItem(i) && i.id!=null).map(i=>({ ...i, id:String(i.id), done:!!i.done })),
+    trips: s.trips.filter(t=>t && typeof t==='object' && t.id!=null && Array.isArray(t.items)).map(t=>({ ...t, id:String(t.id), items:t.items.filter(okItem) })),
+    cats: Array.isArray(s.cats) ? s.cats.filter(c=>typeof c==='string' && c.trim()) : DEFAULT_CATS.slice()
+  };
+}
 function loadLocal(){
-  try{ const s = JSON.parse(localStorage.getItem(REMOTE ? CACHE_KEY : KEY)); if(s && s.items) state = Object.assign(state, s); }catch(e){}
+  try{ const s = cleanState(JSON.parse(localStorage.getItem(REMOTE ? CACHE_KEY : KEY))); if(s) state = s; }catch(e){}
 }
 function saveLocal(){
   try{ localStorage.setItem(REMOTE ? CACHE_KEY : KEY, JSON.stringify(state)); }catch(e){}
@@ -207,27 +234,52 @@ function apply(op){
   }
 }
 
+/* ---------- Shared-list passphrase ---------- */
+// Kept only in this browser. It goes in the request body (POST) or the request's query (GET), never in the page address.
+const PASS_KEY = 'grocery-logger-pass';
+const getPass = () => { try{ return localStorage.getItem(PASS_KEY) || ''; }catch(e){ return ''; } };
+function lockUI(msg, keepPass){
+  if(!keepPass){ try{ localStorage.removeItem(PASS_KEY); }catch(e){} }
+  $('passNote').textContent = msg || 'Enter the passphrase for the shared list. It is saved in this browser only.';
+  document.body.classList.add('locked'); setStatus('Locked'); $('pass').value = '';
+}
+// Handles a refused request; returns true if it was a passphrase problem
+function authFail(j){
+  if(j.code==='badpass'){ lockUI('Wrong passphrase. Try again.'); return true; }
+  if(j.code==='locked'){ lockUI('The shared list has no passphrase set up yet. Ask whoever runs the Google Sheet to add one.', true); return true; }
+  return false;
+}
+let lastServer = null;   // last list the Sheet sent back, used to undo a change that failed to save
+function fromServer(s){ state = s; lastServer = JSON.stringify(s); saveLocal(); renderAll(); }
+
 async function send(op){
   apply(op); saveLocal(); renderAll();
   if(!REMOTE) return true;
   pending++; setStatus('Saving…');
+  let j = null;
   try{
-    const r = await fetch(REMOTE, { method:'POST', headers:{'Content-Type':'text/plain;charset=utf-8'}, body: JSON.stringify(op) });
-    const j = await r.json();
-    if(!j.ok) throw new Error(j.error);
-    pending--;
-    if(!pending){ state = j.state; saveLocal(); renderAll(); }
-    setStatus('Synced ✓'); return true;
-  }catch(e){
-    pending--; setStatus('Not synced – check connection', true); toast('Could not reach the shared list'); return false;
+    const r = await fetch(REMOTE, { method:'POST', headers:{'Content-Type':'text/plain;charset=utf-8'}, body: JSON.stringify({ ...op, pass:getPass() }) });
+    j = await r.json();
+  }catch(e){}
+  pending--;
+  if(j && j.ok){
+    if(!pending){ fromServer(j.state); setStatus('Synced ✓'); }
+    return true;
   }
+  if(j && authFail(j)) return false;
+  setStatus('Not synced – check connection', true); toast('Could not save to the shared list');
+  // undo the change on screen, then reload the list from the Sheet
+  if(!pending){ if(lastServer){ state = JSON.parse(lastServer); saveLocal(); renderAll(); } pull(); }
+  return false;
 }
 
 async function pull(){
-  if(!REMOTE || pending || document.hidden) return;
+  if(!REMOTE || pending || document.hidden || !getPass()) return;
   try{
-    const r = await fetch(REMOTE); const j = await r.json();
-    if(j.ok && !pending){ state = j.state; saveLocal(); renderAll(); setStatus('Synced ✓'); }
+    const r = await fetch(REMOTE + (REMOTE.includes('?') ? '&' : '?') + 'pass=' + encodeURIComponent(getPass()));
+    const j = await r.json();
+    if(!j.ok){ if(!authFail(j)) setStatus('Not synced – ' + (j.error || 'error'), true); return; }
+    if(!pending){ fromServer(j.state); setStatus('Synced ✓'); }
   }catch(e){ setStatus('Offline – showing last saved list', true); }
 }
 
@@ -280,14 +332,13 @@ function renderQuick(){
 }
 
 function renderHistory(){
-  const trips = dedupeTrips(state.trips).sort((a,b)=>b.date-a.date);
+  const trips = dedupeTrips(state.trips).sort((a,b)=>tripTime(b)-tripTime(a));
   if(!trips.length){
     $('history').innerHTML = '<div class="empty">No trips logged yet. Check items off your list, then tap "Log trip".</div>';
     $('stats').innerHTML = '<div class="empty" style="padding:8px">Stats show up after your first trip.</div>';
     return;
   }
   $('history').innerHTML = '<h2 style="margin-top:0">Receipts</h2>' + trips.map(t=>{
-    const n = t.items.reduce((a,i)=>a+(parseFloat(i.qty)||1),0);
     return `<details class="trip"><summary><span>🧾 ${fmtDate(t.date)}</span><span class="chev">${t.items.length} item${t.items.length>1?'s':''} ▾</span></summary>
       <ul class="receipt">${t.items.map(i=>`<li><span>${esc(i.name)}${kind(i)?`<small>${esc(kind(i))}</small>`:''}</span><span>×${esc(i.qty||'1')}</span></li>`).join('')}</ul>
       <div class="actions" style="margin-top:8px"><button class="ghost" data-readd="${esc(t.id)}">Add these to list</button><button class="danger" data-deltrip="${esc(t.id)}">Delete</button></div></details>`;
@@ -307,6 +358,7 @@ function renderAll(){ renderCats(); renderList(); renderQuick(); renderHistory()
 
 function addItems(list){
   const fresh = list.filter(i=>i.name.trim()).map(i=>({ id:uid(), ...pick({ ...i, name:i.name.trim() }) }));
+  if(!fresh.length) return;
   const dupes = fresh.filter(i=>state.items.some(x=>!x.done && x.name.toLowerCase()===i.name.toLowerCase()));
   if(fresh.length===1 && dupes.length){ toast(`${fresh[0].name} is already on the list`); return; }
   send({ action:'add', items:fresh });
@@ -315,7 +367,7 @@ function addItems(list){
 /* ---------- Events ---------- */
 $('addForm').addEventListener('submit', e=>{
   e.preventDefault();
-  addItems([{ name:$('name').value, qty:$('qty').value.trim(), cat:$('cat').value, type:$('type').value.trim(), units:$('units').value.replace(/[^0-9.]/g,'') }]);
+  addItems([{ name:$('name').value, qty:$('qty').value.trim(), cat:$('cat').value, type:$('type').value.trim(), units:($('units').value.match(/\d*\.?\d+/)||[''])[0] }]);
   $('name').value=''; $('qty').value=''; $('type').value=''; $('units').value=''; $('name').focus();
 });
 $('name').addEventListener('change', ()=>{
@@ -327,10 +379,10 @@ $('name').addEventListener('change', ()=>{
 document.addEventListener('click', e=>{
   const t = e.target, d = t.dataset;
   if(d.del) send({ action:'remove', id:d.del });
-  if(d.quick){ const p = pastInfo()[d.quick.toLowerCase()]; addItems([{ name:p.name, cat:p.cat, type:p.type, units:p.units }]); }
+  if(d.quick){ const p = pastInfo()[d.quick.toLowerCase()]; if(p) addItems([{ name:p.name, cat:p.cat, type:p.type, units:p.units }]); }
   if(d.deltrip && confirmInline(t)) send({ action:'deleteTrip', id:d.deltrip });
-  if(d.readd){ const tr = state.trips.find(x=>x.id===d.readd); addItems(tr.items); toast('Added to list'); }
-  if(d.delcat) send({ action:'removeCat', name:d.delcat });
+  if(d.readd){ const tr = state.trips.find(x=>x.id===d.readd); if(tr){ addItems(tr.items); toast('Added to list'); } }
+  if(d.delcat && confirmInline(t)) send({ action:'removeCat', name:d.delcat });
   if(d.view){
     document.querySelectorAll('nav button').forEach(b=>b.classList.toggle('on', b===t));
     ['list','history','settings'].forEach(v=>$('view-'+v).classList.toggle('hidden', v!==d.view));
@@ -362,7 +414,7 @@ $('clearDone').addEventListener('click', e=>{
 $('shareList').addEventListener('click', async ()=>{
   const open = state.items.filter(i=>!i.done);
   const text = REMOTE
-    ? 'Our shared grocery list – add or check things off here:\n' + location.href.split('?')[0]
+    ? 'Our shared grocery list – add or check things off here:\n' + location.origin + location.pathname
     : 'Grocery list:\n' + open.map(i=>'• '+i.name+(i.qty?` ×${i.qty}`:'')+(kind(i)?` (${kind(i)})`:'')).join('\n');
   if(!REMOTE && !open.length){ toast('Nothing left to buy'); return; }
   try{
@@ -395,7 +447,7 @@ if(REMOTE){
     const r = new FileReader();
     // Merge, don't replace: keeps your current list and adds anything new from the file
     r.onload = ()=>{ try{
-      const s=JSON.parse(r.result); if(!Array.isArray(s.items)||!Array.isArray(s.trips)) throw 0;
+      const s=cleanState(JSON.parse(r.result)); if(!s) throw 0;
       const tripIds = new Set(state.trips.map(t=>t.id)); let added=0;
       s.trips.forEach(t=>{ if(!tripIds.has(t.id)){ state.trips.push(t); added++; } });
       s.items.forEach(i=>{ if(!state.items.some(x=>x.id===i.id || (!x.done && !i.done && x.name.toLowerCase()===i.name.toLowerCase()))) state.items.push(i); });
@@ -410,12 +462,19 @@ if(REMOTE){
   });
 }
 
+$('passForm').addEventListener('submit', e=>{
+  e.preventDefault(); const v=$('pass').value.trim(); if(!v) return;
+  try{ localStorage.setItem(PASS_KEY, v); }catch(err){}
+  $('pass').value=''; document.body.classList.remove('locked');
+  setStatus('Connecting…'); pull();
+});
+
 loadLocal();
-if(REMOTE){ try{ localStorage.removeItem(KEY); }catch(e){} }   // shared mode: drop the old on-this-device copy
+// shared mode keeps any older on-this-device list (under KEY) untouched as a backup
 state.trips = dedupeTrips(state.trips); saveLocal();
 renderAll();
 if(REMOTE){
-  setStatus('Connecting…'); pull();
+  if(getPass()){ setStatus('Connecting…'); pull(); } else lockUI();
   setInterval(pull, 5000);
   document.addEventListener('visibilitychange', pull);
 } else {
