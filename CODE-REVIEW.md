@@ -107,7 +107,7 @@ Tests: `node --test tests/*.test.js` runs Code.gs in Node against in-memory stan
 1. Open the Sheet, then **Extensions → Apps Script**. Replace `Code.gs` with the new `apps-script/Code.gs` and save.
 2. **Project Settings → Script Properties → Add script property**: `PASSPHRASE` = a long random phrase (at least 5 random words). Save. Do not put it in the repo.
 3. **Deploy → New deployment → Web app**, Execute as: Me, Who has access: Anyone. Copy the new `/exec` URL.
-4. **Deploy → Manage deployments**: archive the old deployment. Until you do, the old URL in git history still answers without a passphrase.
-5. Put the new URL in `config.js` (or send it to Claude) and push.
+4. Run **setup** once from the editor.
+5. Put the new URL in `config.js` (or send it to Claude) and push. Wait about a minute for GitHub Pages.
 6. Open the page, enter the passphrase, check that the list loads. Give the passphrase to the people who share the list.
-7. Run **setup** once from the editor.
+7. **Deploy → Manage deployments**: archive the old deployment. Until you do, the old URL (in git history and the current `config.js`) still answers without a passphrase.
