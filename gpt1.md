@@ -28,7 +28,7 @@ The deployment instructions explicitly say:
 The public frontend configuration contains the deployed Apps Script URL:
 
 ```javascript
-window.SHEET_URL = 'https://script.google.com/macros/s/AKfycbwV4aPYvgIRs-p4-wrE1uFOK--2a75P3a407bxcCw-LKmvzHWRETSf_Ef8M6oXO4hLH/exec';
+window.SHEET_URL = 'https://script.google.com/macros/s/<REDACTED>/exec';
 ```
 
 The GET handler returns the full application state and contains no authentication check:
